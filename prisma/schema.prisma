@@ -1,0 +1,631 @@
+// ============================================
+// RED CROSS HEALTHCARE ASSISTANT
+// Database: MongoDB Atlas
+// ORM: Prisma 6.19.3
+// Initial Market: Washington, USA
+// ============================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum PlanType {
+  PPO
+  HMO
+  EPO
+  POS
+}
+
+enum RecordStatus {
+  ACTIVE
+  INACTIVE
+  TERMINATED
+  PENDING
+}
+
+enum ClaimStatus {
+  RECEIVED
+  PENDING
+  PROCESSING
+  PROCESSED
+  PAID
+  DENIED
+  PARTIALLY_PAID
+  APPEALED
+}
+
+enum UCardTransactionStatus {
+  PENDING
+  COMPLETED
+  DECLINED
+  REVERSED
+}
+
+enum DocumentStatus {
+  UPLOADED
+  PROCESSING
+  INDEXED
+  FAILED
+  ARCHIVED
+}
+
+enum ChatSessionStatus {
+  ACTIVE
+  CLOSED
+  EXPIRED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  TOOL
+  SYSTEM
+}
+
+enum VerificationStatus {
+  SUCCESS
+  FAILED
+  LOCKED
+  PENDING
+}
+
+enum ProviderType {
+  PHYSICIAN
+  SPECIALIST
+  HOSPITAL
+  CLINIC
+  PHARMACY
+  FACILITY
+}
+
+enum NetworkStatus {
+  IN_NETWORK
+  OUT_OF_NETWORK
+  TERMINATED
+}
+
+// ============================================
+// 1. MEMBERS
+// ============================================
+
+model Member {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  memberId    String   @unique
+  firstName   String
+  lastName    String
+  dateOfBirth DateTime
+
+  email String?
+  phone String?
+
+  zipCode String
+  city    String?
+  state   String  @default("WA")
+  country String  @default("US")
+
+  planId String       @db.ObjectId
+  status RecordStatus @default(ACTIVE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  plan                 Plan                  @relation(fields: [planId], references: [id])
+  medicalClaims        MedicalClaim[]
+  prescriptionClaims   PrescriptionClaim[]
+  ucardAccount         UCardAccount?
+  chatSessions         ChatSession[]
+  verificationAttempts VerificationAttempt[]
+
+  @@index([lastName, firstName])
+  @@index([planId, status])
+  @@index([zipCode])
+}
+
+// ============================================
+// 2. INSURANCE PLANS
+// ============================================
+
+model Plan {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  planCode String   @unique
+  planName String
+  planType PlanType
+
+  carrierName String?
+  marketState String  @default("WA")
+  country     String  @default("US")
+
+  effectiveDate   DateTime
+  terminationDate DateTime?
+
+  status RecordStatus @default(ACTIVE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members            Member[]
+  benefitRules       BenefitRule[]
+  medicalClaims      MedicalClaim[]
+  prescriptionClaims PrescriptionClaim[]
+  dmeRules           DMEPlanRule[]
+  providerNetworks   ProviderNetwork[]
+  documents          Document[]
+
+  @@index([planType, marketState, status])
+  @@index([effectiveDate, terminationDate])
+}
+
+// ============================================
+// 3. MEDICAL CLAIMS
+// ============================================
+
+model MedicalClaim {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  claimId  String
+  memberId String @db.ObjectId
+  planId   String @db.ObjectId
+
+  providerName String?
+  facilityName String?
+  providerNpi  String?
+
+  serviceDate  DateTime
+  receivedDate DateTime?
+
+  claimStatus ClaimStatus @default(PENDING)
+
+  billedAmountCents   Int
+  allowedAmountCents  Int
+  paidAmountCents     Int
+  responsibilityCents Int
+
+  denialReason String?
+  currency     String  @default("USD")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  member Member @relation(fields: [memberId], references: [id])
+  plan   Plan   @relation(fields: [planId], references: [id])
+
+  @@unique([memberId, claimId])
+  @@index([memberId, serviceDate])
+  @@index([memberId, claimStatus])
+  @@index([facilityName])
+  @@index([providerName])
+  @@index([planId])
+}
+
+// ============================================
+// 4. PRESCRIPTION CLAIMS
+// ============================================
+
+model PrescriptionClaim {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  prescriptionClaimId String
+  memberId            String @db.ObjectId
+  planId              String @db.ObjectId
+
+  pharmacyName   String
+  medicationName String
+  ndc            String?
+
+  prescriptionDate DateTime?
+  fillDate         DateTime
+
+  quantity     Float?
+  daysSupply   Int?
+  refillNumber Int?
+
+  claimStatus ClaimStatus @default(PENDING)
+
+  totalCostCents     Int
+  insurancePaidCents Int
+  memberPaidCents    Int
+
+  priorAuthorizationStatus String?
+
+  currency String @default("USD")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  member Member @relation(fields: [memberId], references: [id])
+  plan   Plan   @relation(fields: [planId], references: [id])
+
+  @@unique([memberId, prescriptionClaimId])
+  @@index([memberId, fillDate])
+  @@index([memberId, claimStatus])
+  @@index([pharmacyName])
+  @@index([ndc])
+}
+
+// ============================================
+// 5. UCARD ACCOUNTS
+// ============================================
+
+model UCardAccount {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  memberId String @unique @db.ObjectId
+
+  accountNumber String?
+  accountStatus RecordStatus @default(ACTIVE)
+
+  // Flexible category-based balances.
+  // Amounts are stored as integer cents.
+  balances Json
+
+  currency     String    @default("USD")
+  lastSyncedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  member       Member             @relation(fields: [memberId], references: [id])
+  transactions UCardTransaction[]
+
+  @@index([accountStatus])
+}
+
+// ============================================
+// 6. UCARD TRANSACTIONS
+// ============================================
+
+model UCardTransaction {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  transactionId String @unique
+  accountId     String @db.ObjectId
+
+  category     String
+  merchantName String?
+  amountCents  Int
+
+  transactionDate DateTime
+  status          UCardTransactionStatus @default(PENDING)
+
+  createdAt DateTime @default(now())
+
+  account UCardAccount @relation(fields: [accountId], references: [id])
+
+  @@index([accountId, transactionDate])
+  @@index([accountId, status])
+}
+
+// ============================================
+// 7. BENEFIT RULES
+// ============================================
+
+model BenefitRule {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  planId String @db.ObjectId
+
+  benefitCode String
+  benefitName String
+
+  // Dental, vision, OTC, medical, referrals etc.
+  category String
+
+  // Flexible plan-specific coverage configuration.
+  rules Json
+
+  effectiveFrom  DateTime
+  effectiveUntil DateTime?
+
+  sourceDocumentId String?
+  status           RecordStatus @default(ACTIVE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  plan Plan @relation(fields: [planId], references: [id])
+
+  @@index([planId, category, status])
+  @@index([effectiveFrom, effectiveUntil])
+}
+
+// ============================================
+// 8. DME CATALOG
+// ============================================
+
+model DMEItem {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  dmeCode     String  @unique
+  name        String
+  category    String
+  description String?
+
+  status RecordStatus @default(ACTIVE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  planRules DMEPlanRule[]
+
+  @@index([category, status])
+}
+
+// ============================================
+// 9. DME PLAN RULES
+// ============================================
+
+model DMEPlanRule {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  dmeItemId String @db.ObjectId
+  planId    String @db.ObjectId
+
+  covered                    Boolean @default(false)
+  priorAuthorizationRequired Boolean @default(false)
+
+  coinsurancePercentage Float?
+  coverageLimitCents    Int?
+
+  limitations    String?
+  effectiveFrom  DateTime
+  effectiveUntil DateTime?
+
+  dmeItem DMEItem @relation(fields: [dmeItemId], references: [id])
+  plan    Plan    @relation(fields: [planId], references: [id])
+
+  @@unique([dmeItemId, planId, effectiveFrom])
+  @@index([planId, covered])
+}
+
+// ============================================
+// 10. PROVIDERS
+// ============================================
+
+type ProviderAddress {
+  street  String?
+  city    String
+  state   String
+  zipCode String
+  country String  @default("US")
+}
+
+type GeoPoint {
+  type        String  @default("Point")
+  coordinates Float[]
+}
+
+model Provider {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  providerId String @unique
+  name       String
+
+  specialty    String
+  providerType ProviderType
+
+  npi          String?
+  facilityName String?
+
+  address  ProviderAddress
+  location GeoPoint?
+
+  phone  String?
+  status RecordStatus @default(ACTIVE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  networks ProviderNetwork[]
+
+  @@index([specialty, status])
+  @@index([address.zipCode])
+  @@index([address.city, address.state])
+  @@index([npi])
+}
+
+// ============================================
+// 11. PROVIDER NETWORK
+// ============================================
+
+model ProviderNetwork {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  providerId String @db.ObjectId
+  planId     String @db.ObjectId
+
+  networkStatus NetworkStatus @default(IN_NETWORK)
+
+  effectiveFrom  DateTime
+  effectiveUntil DateTime?
+
+  createdAt DateTime @default(now())
+
+  provider Provider @relation(fields: [providerId], references: [id])
+  plan     Plan     @relation(fields: [planId], references: [id])
+
+  @@unique([providerId, planId, effectiveFrom])
+  @@index([planId, networkStatus])
+}
+
+// ============================================
+// 12. DOCUMENTS
+// ============================================
+
+model Document {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  documentCode String @unique
+  title        String
+  documentType String
+
+  planId String? @db.ObjectId
+
+  fileName String
+  mimeType String
+  fileSize Int
+
+  // File storage reference (e.g. GridFS ID).
+  storageId String?
+
+  version      String?
+  coverageYear Int?
+
+  effectiveFrom  DateTime?
+  effectiveUntil DateTime?
+
+  status DocumentStatus @default(UPLOADED)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  plan   Plan?           @relation(fields: [planId], references: [id])
+  chunks DocumentChunk[]
+
+  @@index([planId, documentType, status])
+  @@index([coverageYear])
+}
+
+// ============================================
+// 13. DOCUMENT CHUNKS
+// ============================================
+
+model DocumentChunk {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  documentId String @db.ObjectId
+
+  chunkIndex Int
+  content    String
+
+  pageNumber Int?
+
+  // Embedding vector.
+  embedding Float[]
+
+  metadata Json?
+
+  createdAt DateTime @default(now())
+
+  document Document @relation(fields: [documentId], references: [id])
+
+  @@unique([documentId, chunkIndex])
+  @@index([documentId])
+}
+
+// ============================================
+// 14. CHAT SESSIONS
+// ============================================
+
+model ChatSession {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  sessionId String @unique
+  memberId  String @db.ObjectId
+
+  status ChatSessionStatus @default(ACTIVE)
+
+  startedAt      DateTime  @default(now())
+  lastActivityAt DateTime  @default(now())
+  expiresAt      DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  member   Member        @relation(fields: [memberId], references: [id])
+  messages ChatMessage[]
+
+  @@index([memberId, startedAt])
+  @@index([memberId, status])
+}
+
+// ============================================
+// 15. CHAT MESSAGES
+// ============================================
+
+model ChatMessage {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  sessionId String @db.ObjectId
+
+  role MessageRole
+
+  // Application-encrypted message content.
+  contentCiphertext String?
+  contentIv         String?
+  contentAuthTag    String?
+
+  intent   String?
+  toolName String?
+
+  // Non-sensitive structured metadata.
+  metadata Json?
+
+  modelName String?
+
+  createdAt DateTime @default(now())
+
+  session ChatSession @relation(fields: [sessionId], references: [id])
+
+  @@index([sessionId, createdAt])
+}
+
+// ============================================
+// 16. VERIFICATION ATTEMPTS
+// ============================================
+
+model VerificationAttempt {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  memberId String? @db.ObjectId
+
+  status VerificationStatus @default(PENDING)
+
+  verificationMethod String
+
+  // Never store SSN, DOB, OTP or raw credentials here.
+  ipReference String?
+
+  attemptedAt DateTime  @default(now())
+  expiresAt   DateTime?
+
+  member Member? @relation(fields: [memberId], references: [id])
+
+  @@index([memberId, attemptedAt])
+  @@index([status, attemptedAt])
+}
+
+// ============================================
+// 17. AUDIT LOGS
+// ============================================
+
+model AuditLog {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  memberId String?
+
+  actorType String
+  action    String
+
+  resourceType String
+  resourceId   String?
+
+  // Store safe event metadata, never raw PHI.
+  metadata Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([memberId, createdAt])
+  @@index([action, createdAt])
+  @@index([resourceType, resourceId])
+}
