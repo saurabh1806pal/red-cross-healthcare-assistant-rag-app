@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "db:format": "prisma format",
-    "db:generate": "prisma generate"
+    "db:generate": "prisma generate",
+    "db:seed": "node scripts/seed.js",
+    "db:seed:healthcare": "node scripts/seed-healthcare.js"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

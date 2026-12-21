@@ -589,15 +589,21 @@ model VerificationAttempt {
 
   memberId String? @db.ObjectId
 
-  status VerificationStatus @default(PENDING)
+  // Unique identifier returned to the client for the OTP challenge.
+  challengeId String? @unique
 
+  status             VerificationStatus @default(PENDING)
   verificationMethod String
 
-  // Never store SSN, DOB, OTP or raw credentials here.
+  // Store only the HMAC hash, never the plaintext OTP.
+  otpHash      String?
+  attemptCount Int     @default(0)
+
   ipReference String?
 
   attemptedAt DateTime  @default(now())
   expiresAt   DateTime?
+  verifiedAt  DateTime?
 
   member Member? @relation(fields: [memberId], references: [id])
 
